@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "plugins": [
+    {
+      "id": "keyword-filter",
+      "name": "CPA Keyword Filter",
+      "description": "Filters configured keywords in CPA model requests.",
+      "author": "YG",
+      "repository": "https://github.com/xiabinhan2004/cpa-keyword-filter",
+      "homepage": "https://github.com/xiabinhan2004/cpa-keyword-filter",
+      "license": "MIT",
+      "tags": ["request-interceptor", "keyword-filter"]
+    }
+  ]
+}
