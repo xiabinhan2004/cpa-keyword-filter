@@ -31,7 +31,7 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-在仓库 Actions 页面查看构建结果；成功后进入 Releases 页面检查并发布草稿。
+在仓库 Actions 页面查看构建结果；成功后进入 Releases 页面检查并发布草稿。发布时保持 `Cargo.toml`、`Cargo.lock`、Git 标签、所有 ZIP 文件名及二进制注册版本一致；不要把已有草稿改名为另一个版本，版本变化应重新构建。历史 `v0.1.1` 包含 `0.1.0` 文件名，无法通过 CPA 插件商店安装。
 
 将仓库加入官方插件商店需要向 [官方注册表](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store) 提交元数据 PR。也可自行提供 registry，并按 CPA 的 `plugins.store-sources` 接入；直接下载 Release 文件不依赖商店收录。
 
