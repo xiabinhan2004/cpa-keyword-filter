@@ -91,7 +91,11 @@ archive="dist/keyword-filter_${version}_${TARGET_OS}_${ARCH}.zip"
   zip -q "$repo_root/$archive" "keyword-filter.$library_extension"
 )
 
-test "$(unzip -Z1 "$archive")" = "keyword-filter.$library_extension"
+entries="$(unzip -Z1 "$archive")"
+[[ "$entries" == "keyword-filter.$library_extension" ]] || {
+  echo "Unexpected ZIP contents: $entries" >&2
+  exit 1
+}
 unzip -q "$archive" -d "$repo_root/package/unpacked"
 extracted_library="$repo_root/package/unpacked/keyword-filter.$library_extension"
 test -f "$extracted_library"

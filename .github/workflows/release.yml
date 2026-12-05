@@ -34,7 +34,7 @@ jobs:
       REF: ${{ github.ref }}
       REF_NAME: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Build and test in the bookworm baseline
         shell: bash
         run: |
@@ -71,7 +71,7 @@ jobs:
                 /work/package/validated-keyword-filter.so "$(cat /work/package/version.txt)"
             '
       - name: Upload platform archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-${{ matrix.arch }}
           path: dist/*.zip
@@ -103,8 +103,8 @@ jobs:
       REF_NAME: ${{ github.ref_name }}
       MACOSX_DEPLOYMENT_TARGET: '11.0'
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@master
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: 1.100.1
           targets: ${{ matrix.rust_target }}
@@ -112,7 +112,7 @@ jobs:
         shell: bash
         run: bash ci/build-native-unix.sh
       - name: Upload platform archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: darwin-${{ matrix.arch }}
           path: dist/*.zip
@@ -145,11 +145,11 @@ jobs:
       REF: ${{ github.ref }}
       REF_NAME: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
         with:
           arch: ${{ matrix.msvc_arch }}
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: 1.100.1
           targets: ${{ matrix.rust_target }}
@@ -157,7 +157,7 @@ jobs:
         shell: pwsh
         run: ./ci/build-windows.ps1
       - name: Upload platform archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-${{ matrix.arch }}
           path: dist/*.zip
@@ -177,9 +177,9 @@ jobs:
       REF: ${{ github.ref }}
       REF_NAME: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Build, test and verify archive in FreeBSD 14
-        uses: vmactions/freebsd-vm@v1
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1
         with:
           release: '14.4'
           envs: 'TARGET_OS ARCH RUST_TARGET EXPECTED_MACHINE EVENT_NAME REF REF_NAME'
@@ -191,7 +191,7 @@ jobs:
             export PATH="$HOME/.cargo/bin:$PATH"
             bash ci/build-native-unix.sh
       - name: Upload platform archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: freebsd-amd64
           path: dist/*.zip
@@ -207,9 +207,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
+      EXPECTED_SHA: ${{ github.sha }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: release
           merge-multiple: true
@@ -218,6 +219,21 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          check_tag() {
+            local refs direct peeled commit
+            if ! refs="$(git ls-remote --exit-code --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")"; then
+              echo "Remote tag lookup failed: $TAG" >&2
+              return 1
+            fi
+            direct="$(awk -v ref="refs/tags/$TAG" '$2 == ref { print $1 }' <<<"$refs")"
+            peeled="$(awk -v ref="refs/tags/$TAG^{}" '$2 == ref { print $1 }' <<<"$refs")"
+            commit="${peeled:-$direct}"
+            [[ -n "$direct" && -n "$commit" && "$commit" == "$EXPECTED_SHA" ]] || {
+              echo "Remote tag $TAG does not point to workflow commit $EXPECTED_SHA" >&2
+              return 1
+            }
+          }
+          check_tag
           version="${TAG#v}"
           cd release
           assets=(
@@ -234,4 +250,5 @@ jobs:
           sha256sum "${assets[@]}" > checksums.txt
           sha256sum --check checksums.txt
           gh release create "$TAG" "${assets[@]}" checksums.txt \
-            --draft --verify-tag --generate-notes
+            --draft --verify-tag --target "$EXPECTED_SHA" --generate-notes
+          check_tag
