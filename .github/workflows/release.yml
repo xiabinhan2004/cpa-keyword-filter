@@ -189,7 +189,7 @@ jobs:
             sh /tmp/rustup-init.sh -y --default-toolchain 1.100.1 --profile minimal
           run: |
             export PATH="$HOME/.cargo/bin:$PATH"
-            bash -x ci/build-native-unix.sh
+            bash ci/build-native-unix.sh
       - name: Upload platform archive
         uses: actions/upload-artifact@v4
         with:
