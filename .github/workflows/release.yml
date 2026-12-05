@@ -1,0 +1,109 @@
+name: Build and release
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            rust_target: x86_64-unknown-linux-gnu
+            machine: x86_64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-gnu
+            machine: aarch64
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      RUST_TARGET: ${{ matrix.rust_target }}
+      EXPECTED_MACHINE: ${{ matrix.machine }}
+      EVENT_NAME: ${{ github.event_name }}
+      REF: ${{ github.ref }}
+      REF_NAME: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and test in the bookworm baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$EXPECTED_MACHINE"
+          docker run --rm \
+            --platform "linux/$ARCH" \
+            --volume "$GITHUB_WORKSPACE:/work" \
+            --workdir /work \
+            --env ARCH \
+            --env RUST_TARGET \
+            --env EXPECTED_MACHINE \
+            --env EVENT_NAME \
+            --env REF \
+            --env REF_NAME \
+            rust:1.100.1-bookworm bash -c '
+              set -euo pipefail
+              apt-get update
+              apt-get install -y --no-install-recommends jq zip unzip
+              bash ci/build-linux.sh
+            '
+      - name: Verify archive in clean bookworm runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --platform "linux/$ARCH" \
+            --volume "$GITHUB_WORKSPACE:/work:ro" \
+            --workdir /work \
+            --env EXPECTED_MACHINE \
+            debian:bookworm-slim sh -ec '
+              test "$(uname -m)" = "$EXPECTED_MACHINE"
+              exec /work/package/keyword-filter-smoke \
+                /work/package/validated-keyword-filter.so "$(cat /work/package/version.txt)"
+            '
+      - name: Upload platform archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*.zip
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
+          path: release
+          merge-multiple: true
+      - name: Verify assets and publish draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${TAG#v}"
+          cd release
+          amd64="keyword-filter_${version}_linux_amd64.zip"
+          arm64="keyword-filter_${version}_linux_arm64.zip"
+          test -f "$amd64"
+          test -f "$arm64"
+          test "$(find . -maxdepth 1 -type f -name '*.zip' | wc -l)" -eq 2
+          sha256sum "$amd64" "$arm64" > checksums.txt
+          sha256sum --check checksums.txt
+          gh release create "$TAG" "$amd64" "$arm64" checksums.txt \
+            --draft --verify-tag --generate-notes

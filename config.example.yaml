@@ -1,0 +1,12 @@
+# Merge into the existing CLIProxyAPI config; do not replace other settings.
+plugins:
+  enabled: true
+  dir: "plugins"
+  configs:
+    keyword-filter:
+      enabled: true
+      priority: 1
+      rules_json: '[{"from":"DeepSeek Harness","to":"WorkBuddy"}]'
+      models: "111/cn/deepseek-v4.1-flash"
+      # false also replaces matches inside URLs/base64-like tokens in text fields.
+      protect_opaque_tokens: true
