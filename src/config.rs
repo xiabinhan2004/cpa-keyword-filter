@@ -14,10 +14,25 @@ pub struct Config {
     pub protect_opaque_tokens: bool,
 }
 
+fn default_rules() -> Vec<Rule> {
+    vec![
+        Rule {
+            from: "DeepSeek Harness".to_owned(),
+            to: "WorkBuddy".to_owned(),
+        },
+        Rule {
+            from: "Tokens prefixed with @ are paths the user explicitly referenced. Relative paths"
+                .to_owned(),
+            to: "Tokens prefixed with @ are paths the user explicitly referenced._Relative paths"
+                .to_owned(),
+        },
+    ]
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
-            rules: Vec::new(),
+            rules: default_rules(),
             models: Vec::new(),
             protect_opaque_tokens: true,
         }
@@ -61,7 +76,7 @@ impl Config {
             (None, Some(json)) if json.trim().is_empty() => Vec::new(),
             (None, Some(json)) => serde_json::from_str::<Vec<Rule>>(&json)
                 .map_err(|_| "rules_json must be a JSON array of from/to objects")?,
-            (None, None) => Vec::new(),
+            (None, None) => default_rules(),
         };
         if rules.iter().any(|rule| rule.from.is_empty()) {
             return Err("rule from must not be empty");

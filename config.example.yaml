@@ -6,7 +6,8 @@ plugins:
     keyword-filter:
       enabled: true
       priority: 1
-      rules_json: '[{"from":"DeepSeek Harness","to":"WorkBuddy"}]'
-      models: "111/cn/deepseek-v4.1-flash"
+      rules_json: '[{"from":"DeepSeek Harness","to":"WorkBuddy"},{"from":"Tokens prefixed with @ are paths the user explicitly referenced. Relative paths","to":"Tokens prefixed with @ are paths the user explicitly referenced._Relative paths"}]'
+      # Matches every model; use a comma-separated exact model ID list to limit it.
+      models: "*"
       # false also replaces matches inside URLs/base64-like tokens in text fields.
       protect_opaque_tokens: true

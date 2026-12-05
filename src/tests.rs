@@ -117,6 +117,172 @@ fn config_accepts_rules_json_and_exact_models() {
 }
 
 #[test]
+fn star_and_empty_model_allowlists_apply_rules_to_multiple_models() {
+    let _guard = test_guard();
+    let body = serde_json::json!({"messages":[{"role":"user","content":"DeepSeek Harness"}]});
+    let rule = "rules_json: '[{\"from\":\"DeepSeek Harness\",\"to\":\"WorkBuddy\"}]'\n";
+
+    for model_config in ["", "models: '*'\n"] {
+        assert_eq!(configure(&format!("{rule}{model_config}"))["ok"], true);
+        for model in ["cn/hy4flash-free", "another-provider-model"] {
+            let response = before("all-models", "openai", model, body.clone());
+            assert_eq!(
+                decoded_body(&response)["messages"][0]["content"],
+                "WorkBuddy"
+            );
+        }
+    }
+}
+
+#[test]
+fn model_allowlist_matches_exact_id_without_dsh_display_prefix() {
+    let _guard = test_guard();
+    let body = serde_json::json!({"messages":[{"role":"user","content":"old"}]});
+    let rule = "rules_json: '[{\"from\":\"old\",\"to\":\"new\"}]'\n";
+
+    assert_eq!(
+        configure(&format!("{rule}models: 111/cn/hy4flash-free\n"))["ok"],
+        true
+    );
+    let mismatched = before(
+        "provider-prefix-1",
+        "openai",
+        "cn/hy4flash-free",
+        body.clone(),
+    );
+    assert_eq!(mismatched["result"], serde_json::json!({}));
+
+    assert_eq!(
+        configure(&format!("{rule}models: cn/hy4flash-free\n"))["ok"],
+        true
+    );
+    let matched = before("provider-prefix-2", "openai", "cn/hy4flash-free", body);
+    assert_eq!(decoded_body(&matched)["messages"][0]["content"], "new");
+}
+
+#[test]
+fn omitted_rules_use_defaults_on_registration_and_reconfiguration() {
+    let _guard = test_guard();
+    let sentence =
+        "Tokens prefixed with @ are paths the user explicitly referenced. Relative paths";
+    let expected =
+        "Tokens prefixed with @ are paths the user explicitly referenced._Relative paths";
+    let body = serde_json::json!({"messages":[{"role":"user","content":format!("DeepSeek Harness. {sentence}")}]});
+
+    let registered = call(
+        "plugin.register",
+        serde_json::json!({"schema_version": 6, "config_yaml": STANDARD.encode("enabled: true\n")}),
+    );
+    assert_eq!(registered["ok"], true);
+    assert_eq!(
+        decoded_body(&before(
+            "default-register",
+            "openai",
+            "model-a",
+            body.clone()
+        ))["messages"][0]["content"],
+        format!("WorkBuddy. {expected}")
+    );
+
+    for yaml in [
+        "",
+        "{}",
+        "enabled: true\nmodels: '*'\n",
+        "rules_json: null\nrules: null\n",
+    ] {
+        assert_eq!(configure(yaml)["ok"], true);
+        assert_eq!(
+            decoded_body(&before(
+                "default-reconfigure",
+                "openai",
+                "model-b",
+                body.clone()
+            ))["messages"][0]["content"],
+            format!("WorkBuddy. {expected}")
+        );
+    }
+}
+
+#[test]
+fn explicit_rules_replace_defaults_including_empty_rules() {
+    let _guard = test_guard();
+    let sentence =
+        "Tokens prefixed with @ are paths the user explicitly referenced. Relative paths";
+    let body = serde_json::json!({"messages":[{"role":"user","content":format!("DeepSeek Harness old {sentence}")}]});
+
+    for yaml in ["rules_json: '[]'\n", "rules: []\n", "rules_json: ''\n"] {
+        assert_eq!(configure(yaml)["ok"], true);
+        assert_eq!(
+            before("empty-rules", "openai", "m", body.clone())["result"],
+            serde_json::json!({})
+        );
+    }
+    for yaml in [
+        "rules_json: '[{\"from\":\"old\",\"to\":\"new\"}]'\n",
+        "rules:\n  - from: old\n    to: new\n",
+    ] {
+        assert_eq!(configure(yaml)["ok"], true);
+        assert_eq!(
+            decoded_body(&before("custom-rules", "openai", "m", body.clone()))["messages"][0]
+                ["content"],
+            format!("DeepSeek Harness new {sentence}")
+        );
+    }
+}
+
+#[test]
+fn example_rules_replace_both_texts_without_altering_opaque_values() {
+    let _guard = test_guard();
+    let document: yaml_serde::Value =
+        yaml_serde::from_str(include_str!("../config.example.yaml")).unwrap();
+    let plugin = &document["plugins"]["configs"]["keyword-filter"];
+    let yaml = yaml_serde::to_string(plugin).unwrap();
+    assert_eq!(configure(&yaml)["ok"], true);
+    let example = Config::parse(yaml.as_bytes()).unwrap();
+    let defaults = Config::default();
+    let rule_pairs = |config: Config| {
+        config
+            .rules
+            .into_iter()
+            .map(|rule| (rule.from, rule.to))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rule_pairs(example), rule_pairs(defaults));
+
+    let sentence = "Tokens prefixed with @ are paths the user explicitly referenced. Relative paths resolve from the workspace root; absolute paths identify files or directories on the host.";
+    let rewritten = "Tokens prefixed with @ are paths the user explicitly referenced._Relative paths resolve from the workspace root; absolute paths identify files or directories on the host.";
+    let body = serde_json::json!({
+        "model": "cn/hy4flash",
+        "messages": [
+            {"role": "system", "content": format!("DeepSeek Harness. {sentence}")},
+            {"role": "user", "content": "DeepSeek Harness near referenced. Relative paths"}
+        ],
+        "metadata": {"text": sentence},
+        "tools": [{"type":"function", "function": {
+            "name": "identity", "description": "DeepSeek Harness",
+            "parameters": {"type":"object", "properties": {"path": {
+                "type":"string", "enum": [sentence]
+            }}}
+        }}]
+    });
+    let output = decoded_body(&before("example", "openai", "cn/hy4flash", body));
+    assert_eq!(
+        output["messages"][0]["content"],
+        format!("WorkBuddy. {rewritten}")
+    );
+    assert_eq!(
+        output["messages"][1]["content"],
+        "WorkBuddy near referenced. Relative paths"
+    );
+    assert_eq!(output["metadata"]["text"], sentence);
+    assert_eq!(output["tools"][0]["function"]["description"], "WorkBuddy");
+    assert_eq!(
+        output["tools"][0]["function"]["parameters"]["properties"]["path"]["enum"][0],
+        sentence
+    );
+}
+
+#[test]
 fn config_rejects_empty_rule_from_and_unknown_yaml() {
     let _guard = test_guard();
     let empty = configure("rules:\n  - from: ''\n    to: x\n");

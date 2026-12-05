@@ -266,7 +266,7 @@ fn registration() -> Envelope<Registration> {
                 github_repository: env!("CARGO_PKG_REPOSITORY"),
                 logo: "",
                 config_fields: vec![
-                    ConfigField { name: "rules_json", kind: "string", description: "JSON array of literal, case-sensitive from/to replacement rules." },
+                    ConfigField { name: "rules_json", kind: "string", description: "JSON array of literal, case-sensitive from/to rules. Omit for built-in rules; [] disables replacement." },
                     ConfigField { name: "models", kind: "string", description: "Comma-separated exact requestedModel or model values; empty or * means all." },
                     ConfigField { name: "protect_opaque_tokens", kind: "boolean", description: "Protect URL, data, mailto, base64-like and binary-looking tokens in text; defaults to true." },
                 ],

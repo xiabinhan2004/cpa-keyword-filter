@@ -47,9 +47,17 @@ sha256sum --check --ignore-missing checksums.txt
 
 将 [配置示例](config.example.yaml) 合并到现有配置，保留其他配置和插件。全局 `plugins.enabled` 和 `plugins.configs.keyword-filter.enabled` 必须同时为 `true`。若该插件已有 `store.version` 或 `store.release-tag`，检查它们是否固定了旧版本。确认加载日志、选中模型和代表性请求符合预期后再投入实际使用。
 
+配置示例包含两条可编辑规则：将 `DeepSeek Harness` 替换为 `WorkBuddy`，以及将 DSH 文件引用说明中的 `referenced. Relative` 句界改为 `referenced._Relative`。第二条规则以文件引用说明的开头为完整匹配范围，避免替换其他正文中的同一句界。在本地 CPA/WorkBuddy 的 `cn/hy4flash` 真实上游实验中，原始系统提示词返回 11128，仅改动该空格后的重放返回 200；这不证明上游的具体判定机制，也不保证适用于所有模型或部署。
+
+当 `rules_json` 和 `rules` 都未设置或为 null 时，插件使用这两条内置默认规则；任一字段配置为非 null 值，即以配置的规则完整替代默认规则，不会自动合并。现有安装若已有自定义 `rules_json` 或 `rules`，升级插件后仍需将第二条规则合并到原有配置中；显式设置 `rules_json: '[]'`、`rules_json: ''` 或 `rules: []` 会禁用替换。两项规则均未配置且默认规则生效时，同样需要确认目标协议和模型范围。
+
+示例使用 `protect_opaque_tokens: true`；如果文本附近出现被识别为 URL 或编码值的片段，保护机制可能阻止跨该片段的替换，请检查实际输出。
+
 ## 规则与范围
 
-`rules_json` 是由 `from` 和 `to` 组成的 JSON 数组；也可用 `rules` YAML 数组，但两者只能配置一种。规则区分大小写，按字面量及列表顺序替换，`from` 不得为空。`models` 接受逗号分隔的精确模型名或 YAML 字符串数组；留空或设置 `*` 匹配全部模型，同时比较 CPA 的 `RequestedModel` 和 `Model`。示例中的模型名需与实际请求或 CPA 规范化后的模型名一致。
+`rules_json` 是由 `from` 和 `to` 组成的 JSON 数组；也可用 `rules` YAML 数组，但两者只能配置一种。规则区分大小写，按字面量及列表顺序替换，`from` 不得为空。配置示例将 `models` 设为 `*`，让所有模型都进入过滤判定；也可填逗号分隔的精确模型名或 YAML 字符串数组以缩小范围。插件同时比较 CPA 的 `RequestedModel` 和 `Model`；留空亦匹配全部模型。全模型模式会对未支持的请求协议返回 HTTP 400，启用前应确认其他服务使用的协议。
+
+需要限制模型时，DSH 的提供商和模型是两个独立字段。例如，提供商显示名为 `111`、模型 ID 为 `cn/hy4flash-free` 时，通常发往 CPA 的模型名是 `cn/hy4flash-free`，应以该值配置 `models`，而不是把显示用的 `111/` 一并填入。其他客户端可能使用不同的实际模型名，请以该客户端发送的请求或 CPA 的实际路由为准。当前插件在 CPA 选择认证文件前执行，不支持按 CodeBuddy 认证文件或提供商过滤；全模型替换也会改变其他提供商请求中命中的普通文本。
 
 规则作用于已识别文本位置：OpenAI Chat 的 `messages`/`system`、OpenAI Responses 的 `instructions`/`input`、Claude 的 `system`/消息文本块和工具结果、Gemini 的 system instruction/`parts.text`，以及工具声明和子 JSON Schema 的 `description`。它不是全请求字符串过滤：工具名和工具调用参数、JSON 键、`enum`/`default`/`const`/`examples`、元数据、结构化图片和二进制字段等不会改写；上游插件后续添加的文本也不在此拦截点覆盖范围。
 

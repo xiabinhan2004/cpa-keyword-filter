@@ -3,9 +3,11 @@ param(
   [Parameter(Mandatory=$true)][string]$WorkBuddyDll,
   [string]$FilterDll,
   [string]$ExpectedFilterHash,
-  [switch]$BaselineOnly
+  [switch]$BaselineOnly,
+  [switch]$DefaultRules
 )
 $ErrorActionPreference = 'Stop'
+if ($BaselineOnly -and $DefaultRules) { throw 'DefaultRules cannot be combined with BaselineOnly' }
 $node = (Get-Command node.exe -ErrorAction Stop).Source
 $exe = $CpaExe
 $wb = $WorkBuddyDll
@@ -13,7 +15,7 @@ $mock = Join-Path $PSScriptRoot 'mock-upstream.js'
 $run = Join-Path ([System.IO.Path]::GetTempPath()) ('cpa-keyword-integration-' + [guid]::NewGuid().ToString('N'))
 $cp = $null
 $mp = $null
-$results = [ordered]@{ success = $false; mode = if ($BaselineOnly) { 'baseline' } else { 'filter' }; run = $run; steps = @() }
+$results = [ordered]@{ success = $false; mode = if ($BaselineOnly) { 'baseline' } elseif ($DefaultRules) { 'default-rules' } else { 'filter' }; run = $run; steps = @() }
 
 function Add-Step([string]$Name, [string]$Detail) {
   $script:results.steps += @{ name = $Name; detail = $Detail }
@@ -93,6 +95,13 @@ function Invoke-Chat([int]$Port, [string]$Key, [string]$Model, [bool]$Stream) {
       }
     })
   }
+  if ($DefaultRules) {
+    $sentence = 'Tokens prefixed with @ are paths the user explicitly referenced. Relative paths'
+    $body.messages[0].content = "system DeepSeek Harness marker; $sentence"
+    $body.messages[1].content = "user DeepSeek Harness marker; $sentence"
+    $body.metadata.preserve = "DeepSeek Harness; $sentence"
+    $body.tools[0].function.parameters.properties.key.enum = @('DeepSeek Harness', $sentence)
+  }
   $serialized = ConvertTo-Json -InputObject $body -Depth 50 -Compress
   try {
     $r = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/v1/chat/completions" -Method Post -Headers @{ Authorization = "Bearer $Key" } -ContentType 'application/json' -Body $serialized -TimeoutSec 20
@@ -167,9 +176,14 @@ plugins:
     keyword-filter:
       enabled: true
       priority: 2
+"@
+    if (-not $DefaultRules) {
+      $cfg += @"
+
       rules_json: '[{"from":"DeepSeek Harness","to":"WorkBuddy"}]'
       models: "wb-probe"
 "@
+    }
   }
   [System.IO.File]::WriteAllText((Join-Path $run 'config.yaml'), $cfg, [System.Text.UTF8Encoding]::new($false))
   $common['WORKBUDDY_DATA_DIR'] = Join-Path $run 'state'
@@ -205,7 +219,18 @@ plugins:
       Add-Step "chat-$case" "CPA=$($response.status) upstream=$($capture.url)"
       Assert-True ($response.status -eq 200) "CPA status was $($response.status) for $case; $($response.response)"
       Assert-True ($response.response -match 'mock-ok') "Missing mock response in $case"
-      if ($BaselineOnly -or $model -eq 'wb-other') {
+      if ($DefaultRules) {
+        $sentence = 'Tokens prefixed with @ are paths the user explicitly referenced. Relative paths'
+        $rewritten = 'Tokens prefixed with @ are paths the user explicitly referenced._Relative paths'
+        Assert-True ($parsed.model -ceq $model) "Upstream model changed for $case"
+        Assert-True ($parsed.messages[0].role -ceq 'system' -and $parsed.messages[0].content -ceq "system WorkBuddy marker; $rewritten") "Default system replacements absent for $case"
+        Assert-True ($parsed.messages[1].role -ceq 'user' -and $parsed.messages[1].content -ceq "user WorkBuddy marker; $rewritten") "Default user replacements absent for $case"
+        Assert-True ($parsed.tools[0].function.description -ceq 'tool WorkBuddy marker') "Tool description replacement absent for $case"
+        Assert-True ($parsed.tools[0].function.parameters.properties.key.description -ceq 'schema WorkBuddy marker') "Schema description replacement absent for $case"
+        Assert-True ($parsed.metadata.preserve -ceq "DeepSeek Harness; $sentence") "Metadata altered for $case"
+        Assert-True (@($parsed.tools[0].function.parameters.properties.key.enum).Count -eq 2) "Enum length altered for $case"
+        Assert-True ($parsed.tools[0].function.parameters.properties.key.enum[1] -ceq $sentence) "Enum sentence altered for $case"
+      } elseif ($BaselineOnly -or $model -eq 'wb-other') {
         Assert-True ($parsed.messages[1].content -eq 'text DeepSeek Harness marker') "Unexpected message replacement for $case"
         Assert-True ($parsed.tools[0].function.description -eq 'tool DeepSeek Harness marker') "Unexpected tool description replacement for $case"
         Assert-True ($parsed.tools[0].function.parameters.properties.key.description -eq 'schema DeepSeek Harness marker') "Unexpected schema description replacement for $case"
@@ -215,7 +240,9 @@ plugins:
         Assert-True ($parsed.tools[0].function.description -eq 'tool WorkBuddy marker') "Tool description replacement absent for $case"
         Assert-True ($parsed.tools[0].function.parameters.properties.key.description -eq 'schema WorkBuddy marker') "Schema description replacement absent for $case"
       }
-      Assert-True ($parsed.metadata.preserve -eq 'DeepSeek Harness untouched metadata') "Metadata altered for $case"
+      if (-not $DefaultRules) {
+        Assert-True ($parsed.metadata.preserve -eq 'DeepSeek Harness untouched metadata') "Metadata altered for $case"
+      }
       Assert-True ([double]$parsed.temperature -eq 0.25) "Temperature altered for $case"
       Assert-True ([int]$parsed.max_tokens -eq 64) "max_tokens altered for $case"
       Assert-True ($parsed.tools[0].function.name -eq 'stable_name') "Tool name altered for $case"
