@@ -1,34 +1,49 @@
 # CPA keyword-filter
 
-CLIProxyAPI 8.0.16 的 Rust 原生插件源码及 Linux 发布工程，插件 ID 为 `keyword-filter`。
+CLIProxyAPI 8.0.16 的 Rust 原生插件源码及跨平台发布工程，插件 ID 为 `keyword-filter`。
 
 ## 构建与发布
 
 `Cargo.toml` 中 `[package].repository` 已指向本仓库；插件注册元数据从该字段生成。
 
-GitHub Actions 在 `ubuntu-24.04` 和 `ubuntu-24.04-arm` 原生运行器上分别启动 `rust:1.100.1-bookworm` 容器，在 Debian bookworm 基线上执行 `cargo test --locked` 和 `cargo build --locked --release`。这些运行器能否使用取决于仓库类型、套餐和组织策略；尤其 ARM64 运行器在某些私有仓库或组织中可能不可用，需先核实仓库配额与策略。构建后在独立的 `debian:bookworm-slim` 容器中对 ZIP 内的动态库执行 `dlopen`、ABI 初始化与 `plugin.register` 冒烟检查，确认注册名、schema 和版本。该检查不等同于真实 CLIProxyAPI 请求端到端测试，也不证明其他基础镜像兼容。
+GitHub Actions 为 Linux、macOS 和 Windows 的 `amd64`/`arm64` 以及 FreeBSD `amd64` 构建插件，执行 Rust 测试并对 ZIP 中的动态库进行加载、ABI 初始化和 `plugin.register` 冒烟检查。Linux 在 Debian bookworm 容器中构建，并在独立的 bookworm-slim 容器中验证；FreeBSD 在 14.4 虚拟机中验证；Windows 和 macOS 使用相应架构的 GitHub 托管运行器。运行器可用性受 GitHub 配额和策略影响；冒烟检查不等于实际 CPA 请求链路验证。
 
-普通 push、pull request 或手动运行只上传工作流构建产物。推送 `vX.Y.Z` 标签时，若标签版本与 `Cargo.toml` 一致且两种架构构建成功，工作流创建一个 GitHub Release **草稿**，附带：
+普通 push、pull request 或手动运行只上传工作流构建产物。推送与 `Cargo.toml` 版本一致的 `vX.Y.Z` 标签后，七个目标全部构建成功时，工作流创建一个 GitHub Release **草稿**，附带：
 
 ```text
+keyword-filter_X.Y.Z_darwin_amd64.zip
+keyword-filter_X.Y.Z_darwin_arm64.zip
+keyword-filter_X.Y.Z_freebsd_amd64.zip
 keyword-filter_X.Y.Z_linux_amd64.zip
 keyword-filter_X.Y.Z_linux_arm64.zip
+keyword-filter_X.Y.Z_windows_amd64.zip
+keyword-filter_X.Y.Z_windows_arm64.zip
 checksums.txt
 ```
 
-每个 ZIP 的根目录包含 `keyword-filter.so`；`checksums.txt` 使用 `sha256sum` 格式。检查草稿的源码、产物、校验和及实际宿主行为后，由维护者手动发布草稿。草稿不会作为已发布的 latest release 供商店使用；版本标签必须是三段数字。
+macOS ZIP 根目录包含 `keyword-filter.dylib`，Windows 包含 `keyword-filter.dll`，Linux 和 FreeBSD 包含 `keyword-filter.so`；`checksums.txt` 使用 `sha256sum` 格式。Linux 插件以 Debian bookworm 为构建基线，较旧的 glibc 系统和 Alpine/musl 需要单独验证。Unix 平台需使用支持插件的 CPA 版本，`no-plugin` 宿主不加载这些插件。检查草稿的源码、产物、校验和及实际宿主行为后，由维护者手动发布草稿；草稿不会作为已发布的 latest release 供商店使用。版本标签必须是三段数字。
+
+下次发布时，先在 `Cargo.toml` 更新版本并提交，再推送相同版本的标签；例如版本为 `0.1.0` 时：
+
+```sh
+git push origin main
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+在仓库 Actions 页面查看构建结果；成功后进入 Releases 页面检查并发布草稿。
 
 将仓库加入官方插件商店需要向 [官方注册表](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store) 提交元数据 PR。也可自行提供 registry，并按 CPA 的 `plugins.store-sources` 接入；直接下载 Release 文件不依赖商店收录。
 
 ## 安装示例
 
-下列路径对应官方 Compose 默认挂载 `./plugins:/CLIProxyAPI/plugins` 且 `plugins.dir: plugins`；请根据实际部署调整。下载目标架构的 ZIP 与同一版本 `checksums.txt` 后，在下载目录校验：
+下列 Linux 路径对应官方 Compose 默认挂载 `./plugins:/CLIProxyAPI/plugins` 且 `plugins.dir: plugins`；请根据实际部署调整。下载目标架构的 ZIP 与同一版本 `checksums.txt` 后，在下载目录校验：
 
 ```sh
 sha256sum --check --ignore-missing checksums.txt
 ```
 
-确认输出中目标 ZIP 显示 `OK`，再检查其仅有预期的 `keyword-filter.so`，解压并放到宿主机 `./plugins/linux/amd64/keyword-filter-vX.Y.Z.so`，ARM64 使用 `./plugins/linux/arm64/`。不要直接覆盖正在加载的同版本文件。CPA 可能清理扫描目录内同一 ID 的旧文件；回滚备份放到整个插件扫描目录之外。
+确认输出中目标 ZIP 显示 `OK`，再检查其仅有预期的 `keyword-filter.so`，解压并放到宿主机 `./plugins/linux/amd64/keyword-filter-vX.Y.Z.so`，ARM64 使用 `./plugins/linux/arm64/`。其他平台对应 `plugins/darwin/<架构>/keyword-filter-vX.Y.Z.dylib`、`plugins/windows/<架构>/keyword-filter-vX.Y.Z.dll` 或 `plugins/freebsd/amd64/keyword-filter-vX.Y.Z.so`；`<架构>` 为 `amd64` 或 `arm64`。不要直接覆盖正在加载的同版本文件。CPA 可能清理扫描目录内同一 ID 的旧文件；回滚备份放到整个插件扫描目录之外。
 
 将 [配置示例](config.example.yaml) 合并到现有配置，保留其他配置和插件。全局 `plugins.enabled` 和 `plugins.configs.keyword-filter.enabled` 必须同时为 `true`。若该插件已有 `store.version` 或 `store.release-tag`，检查它们是否固定了旧版本。确认加载日志、选中模型和代表性请求符合预期后再投入实际使用。
 
@@ -46,7 +61,7 @@ CPA 在客户端会话日志之外改写请求，因此客户端记录的历史�
 
 ## 本地验证
 
-[Windows 隔离联调脚本](tests/integration/README.md) 使用复制的 CPA、WorkBuddy 和本机模拟上游验证正反模型及流式/非流式请求，不读取现有认证文件。Linux 的实际加载及请求链路须以对应容器的运行结果为准。
+[Windows 隔离联调脚本](tests/integration/README.md) 使用复制的 CPA、WorkBuddy 和本机模拟上游验证正反模型及流式/非流式请求，不读取现有认证文件。各平台插件在实际 CPA 中的加载和请求链路仍需分别验证。
 
 ## 已核验产物
 
@@ -58,4 +73,4 @@ CPA 在客户端会话日志之外改写请求，因此客户端记录的历史�
 | Linux x86_64 | `verification/cross-build/linux/amd64/keyword-filter.so` | `63F56F08D4098B5B94A833A3CCE204F601470EF50A60CE505F0A2370DFE026E5` | ELF 静态检查；最高 GLIBC 需求 2.34；未在 Linux 运行时加载 |
 | Linux ARM64 | `verification/cross-build/linux/arm64/keyword-filter.so` | `5A104199D0D107188A47A8C7E81F7FE46DF43371460DC4D3E76EB28ABBAD6EFC` | ELF 静态检查；最高 GLIBC 需求 2.34；未在 Linux/ARM64 运行时加载 |
 
-这些文件是此前冻结源码快照的验证产物，尚未由 GitHub Actions 重新生成，因此不应视为 GitHub Release ZIP。本次环境未执行 GitHub Actions、Docker 或 Linux 动态加载测试；正式发布仍应由工作流在原生 runner 与 Debian bookworm 容器中重新构建、运行 `dlopen` 冒烟检查、生成 ZIP 和 `checksums.txt`。
+这些文件是此前冻结源码快照的验证产物，不是 GitHub Release ZIP。提交 `df51373` 的 GitHub Actions 已在 Debian bookworm 容器中完成 Linux 双架构构建，并在独立容器中通过 ZIP 解压后的加载与注册冒烟检查；该检查不覆盖实际 CPA 请求链路。正式发布产物由版本标签对应的工作流重新构建并验证。

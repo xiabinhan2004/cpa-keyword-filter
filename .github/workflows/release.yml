@@ -2,6 +2,8 @@ name: Build and release
 
 on:
   push:
+    branches: ['**']
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -9,7 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  build-linux:
+    name: Linux ${{ matrix.arch }}
     strategy:
       fail-fast: false
       matrix:
@@ -75,9 +78,129 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  build-darwin:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: macos-15-intel
+            rust_target: x86_64-apple-darwin
+            machine: x86_64
+          - arch: arm64
+            runner: macos-15
+            rust_target: aarch64-apple-darwin
+            machine: arm64
+    runs-on: ${{ matrix.runner }}
+    env:
+      PLATFORM: darwin
+      ARCH: ${{ matrix.arch }}
+      RUST_TARGET: ${{ matrix.rust_target }}
+      EXPECTED_MACHINE: ${{ matrix.machine }}
+      EVENT_NAME: ${{ github.event_name }}
+      REF: ${{ github.ref }}
+      REF_NAME: ${{ github.ref_name }}
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          targets: ${{ matrix.rust_target }}
+      - name: Build, test and verify archive
+        shell: bash
+        run: bash ci/build-native-unix.sh
+      - name: Upload platform archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: darwin-${{ matrix.arch }}
+          path: dist/*.zip
+          compression-level: 0
+          if-no-files-found: error
+
+  build-windows:
+    name: Windows ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: windows-2022
+            rust_target: x86_64-pc-windows-msvc
+            machine: AMD64
+            msvc_arch: amd64
+          - arch: arm64
+            runner: windows-11-arm
+            rust_target: aarch64-pc-windows-msvc
+            machine: ARM64
+            msvc_arch: amd64_arm64
+    runs-on: ${{ matrix.runner }}
+    env:
+      PLATFORM: windows
+      ARCH: ${{ matrix.arch }}
+      RUST_TARGET: ${{ matrix.rust_target }}
+      EXPECTED_MACHINE: ${{ matrix.machine }}
+      EVENT_NAME: ${{ github.event_name }}
+      REF: ${{ github.ref }}
+      REF_NAME: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc_arch }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          targets: ${{ matrix.rust_target }}
+      - name: Build, test and verify archive
+        shell: pwsh
+        run: ./ci/build-windows.ps1
+      - name: Upload platform archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/*.zip
+          compression-level: 0
+          if-no-files-found: error
+
+  build-freebsd:
+    name: FreeBSD amd64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PLATFORM: freebsd
+      ARCH: amd64
+      RUST_TARGET: x86_64-unknown-freebsd
+      EXPECTED_MACHINE: amd64
+      EVENT_NAME: ${{ github.event_name }}
+      REF: ${{ github.ref }}
+      REF_NAME: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build, test and verify archive in FreeBSD 14
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: '14.4'
+          envs: 'PLATFORM ARCH RUST_TARGET EXPECTED_MACHINE EVENT_NAME REF REF_NAME'
+          prepare: |
+            pkg install -y bash curl jq zip unzip ca_root_nss
+            curl -fsSL --retry 3 https://sh.rustup.rs -o /tmp/rustup-init.sh
+            sh /tmp/rustup-init.sh -y --default-toolchain 1.100.1 --profile minimal
+          run: |
+            export PATH="$HOME/.cargo/bin:$PATH"
+            bash ci/build-native-unix.sh
+      - name: Upload platform archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: freebsd-amd64
+          path: dist/*.zip
+          compression-level: 0
+          if-no-files-found: error
+
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build-linux, build-darwin, build-windows, build-freebsd]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -88,22 +211,27 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
-          pattern: linux-*
           path: release
           merge-multiple: true
-      - name: Verify assets and publish draft
+      - name: Verify assets and create draft release
         shell: bash
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           version="${TAG#v}"
           cd release
-          amd64="keyword-filter_${version}_linux_amd64.zip"
-          arm64="keyword-filter_${version}_linux_arm64.zip"
-          test -f "$amd64"
-          test -f "$arm64"
-          test "$(find . -maxdepth 1 -type f -name '*.zip' | wc -l)" -eq 2
-          sha256sum "$amd64" "$arm64" > checksums.txt
+          assets=(
+            "keyword-filter_${version}_darwin_amd64.zip"
+            "keyword-filter_${version}_darwin_arm64.zip"
+            "keyword-filter_${version}_freebsd_amd64.zip"
+            "keyword-filter_${version}_linux_amd64.zip"
+            "keyword-filter_${version}_linux_arm64.zip"
+            "keyword-filter_${version}_windows_amd64.zip"
+            "keyword-filter_${version}_windows_arm64.zip"
+          )
+          for asset in "${assets[@]}"; do test -f "$asset"; done
+          test "$(find . -maxdepth 1 -type f -name '*.zip' | wc -l)" -eq "${#assets[@]}"
+          sha256sum "${assets[@]}" > checksums.txt
           sha256sum --check checksums.txt
-          gh release create "$TAG" "$amd64" "$arm64" checksums.txt \
+          gh release create "$TAG" "${assets[@]}" checksums.txt \
             --draft --verify-tag --generate-notes

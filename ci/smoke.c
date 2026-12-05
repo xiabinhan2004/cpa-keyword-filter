@@ -1,4 +1,9 @@
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +35,31 @@ typedef struct {
 
 typedef int (*init_fn)(const host_api *, plugin_api *);
 
+#if defined(_WIN32)
+typedef HMODULE library_handle;
+typedef char symbol_pointer_size_must_match[(sizeof(FARPROC) == sizeof(init_fn)) ? 1 : -1];
+
+static init_fn lookup_init(library_handle library) {
+    FARPROC symbol = GetProcAddress(library, "cliproxy_plugin_init");
+    init_fn init = NULL;
+    if (symbol) {
+        /* Preserve the address without MSVC's incompatible-function-cast warning. */
+        memcpy(&init, &symbol, sizeof(init));
+    }
+    return init;
+}
+
+static void close_library(library_handle library) {
+    (void)FreeLibrary(library);
+}
+#else
+typedef void *library_handle;
+
+static void close_library(library_handle library) {
+    (void)dlclose(library);
+}
+#endif
+
 static int host_call(void *ctx, const char *method, const uint8_t *request,
                      size_t request_len, buffer *response) {
     (void)ctx;
@@ -51,7 +81,20 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+#if defined(_WIN32)
+    library_handle library = LoadLibraryA(argv[1]);
+    if (!library) {
+        fprintf(stderr, "LoadLibraryA failed (error %lu)\n", (unsigned long)GetLastError());
+        return 1;
+    }
+    init_fn init = lookup_init(library);
+    if (!init) {
+        fprintf(stderr, "GetProcAddress failed (error %lu)\n", (unsigned long)GetLastError());
+        close_library(library);
+        return 1;
+    }
+#else
+    library_handle library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!library) {
         fprintf(stderr, "dlopen: %s\n", dlerror());
         return 1;
@@ -59,15 +102,16 @@ int main(int argc, char **argv) {
     init_fn init = (init_fn)dlsym(library, "cliproxy_plugin_init");
     if (!init) {
         fprintf(stderr, "dlsym: %s\n", dlerror());
-        dlclose(library);
+        close_library(library);
         return 1;
     }
+#endif
     host_api host = {1, NULL, host_call, host_free};
     plugin_api plugin = {0};
     if (init(&host, &plugin) != 0 || plugin.abi_version != 1 || !plugin.call ||
         !plugin.free_buffer || !plugin.shutdown) {
         fprintf(stderr, "plugin ABI initialization failed\n");
-        dlclose(library);
+        close_library(library);
         return 1;
     }
 
@@ -76,14 +120,14 @@ int main(int argc, char **argv) {
         !response.ptr || !response.len) {
         fprintf(stderr, "plugin.register failed\n");
         plugin.shutdown();
-        dlclose(library);
+        close_library(library);
         return 1;
     }
     char *json = malloc(response.len + 1);
     if (!json) {
         plugin.free_buffer(response.ptr, response.len);
         plugin.shutdown();
-        dlclose(library);
+        close_library(library);
         return 1;
     }
     memcpy(json, response.ptr, response.len);
@@ -107,6 +151,6 @@ int main(int argc, char **argv) {
     }
     free(json);
     plugin.shutdown();
-    dlclose(library);
+    close_library(library);
     return valid ? 0 : 1;
 }
