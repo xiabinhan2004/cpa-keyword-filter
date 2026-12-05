@@ -40,8 +40,8 @@ function Assert-PeMachine {
     }
 }
 
-if ($env:PLATFORM -cne 'windows') {
-    throw 'PLATFORM must be windows'
+if ($env:TARGET_OS -cne 'windows') {
+    throw 'TARGET_OS must be windows'
 }
 
 switch -CaseSensitive ($env:ARCH) {
@@ -113,7 +113,11 @@ try {
     & cargo build --locked --release --target $target
     Assert-NativeExitCode 'cargo build'
 
-    $library = [System.IO.Path]::Combine($root, 'target', $target, 'release', 'cpa_keyword_filter.dll')
+    $targetDirectory = [string]$metadata.target_directory
+    if ([string]::IsNullOrWhiteSpace($targetDirectory) -or -not [System.IO.Path]::IsPathRooted($targetDirectory)) {
+        throw 'Cargo target directory must be an absolute path'
+    }
+    $library = [System.IO.Path]::Combine($targetDirectory, $target, 'release', 'cpa_keyword_filter.dll')
     $smokeSource = [System.IO.Path]::Combine($root, 'ci', 'smoke.c')
     if (-not [System.IO.File]::Exists($library)) { throw "Missing built library: $library" }
     if (-not [System.IO.File]::Exists($smokeSource)) { throw "Missing smoke source: $smokeSource" }
@@ -163,9 +167,12 @@ try {
     Assert-NativeExitCode 'ABI/register smoke test'
 
     $dist = [System.IO.Path]::Combine($root, 'dist')
+    if ([System.IO.Directory]::Exists($dist)) {
+        [System.IO.Directory]::Delete($dist, $true)
+    }
     [System.IO.Directory]::CreateDirectory($dist) | Out-Null
     $publishedArchive = [System.IO.Path]::Combine($dist, $archiveName)
-    [System.IO.File]::Copy($archive, $publishedArchive, $true)
+    [System.IO.File]::Copy($archive, $publishedArchive)
     Write-Host "Built and validated $publishedArchive"
 }
 finally {

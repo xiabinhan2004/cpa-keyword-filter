@@ -94,7 +94,7 @@ jobs:
             machine: arm64
     runs-on: ${{ matrix.runner }}
     env:
-      PLATFORM: darwin
+      TARGET_OS: darwin
       ARCH: ${{ matrix.arch }}
       RUST_TARGET: ${{ matrix.rust_target }}
       EXPECTED_MACHINE: ${{ matrix.machine }}
@@ -137,7 +137,7 @@ jobs:
             msvc_arch: amd64_arm64
     runs-on: ${{ matrix.runner }}
     env:
-      PLATFORM: windows
+      TARGET_OS: windows
       ARCH: ${{ matrix.arch }}
       RUST_TARGET: ${{ matrix.rust_target }}
       EXPECTED_MACHINE: ${{ matrix.machine }}
@@ -169,7 +169,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      PLATFORM: freebsd
+      TARGET_OS: freebsd
       ARCH: amd64
       RUST_TARGET: x86_64-unknown-freebsd
       EXPECTED_MACHINE: amd64
@@ -182,14 +182,14 @@ jobs:
         uses: vmactions/freebsd-vm@v1
         with:
           release: '14.4'
-          envs: 'PLATFORM ARCH RUST_TARGET EXPECTED_MACHINE EVENT_NAME REF REF_NAME'
+          envs: 'TARGET_OS ARCH RUST_TARGET EXPECTED_MACHINE EVENT_NAME REF REF_NAME'
           prepare: |
             pkg install -y bash curl jq zip unzip ca_root_nss
             curl -fsSL --retry 3 https://sh.rustup.rs -o /tmp/rustup-init.sh
             sh /tmp/rustup-init.sh -y --default-toolchain 1.100.1 --profile minimal
           run: |
             export PATH="$HOME/.cargo/bin:$PATH"
-            bash ci/build-native-unix.sh
+            bash -x ci/build-native-unix.sh
       - name: Upload platform archive
         uses: actions/upload-artifact@v4
         with:

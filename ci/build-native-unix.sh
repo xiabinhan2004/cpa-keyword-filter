@@ -4,12 +4,12 @@ set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$repo_root"
 
-: "${PLATFORM:?PLATFORM is required}"
+: "${TARGET_OS:?TARGET_OS is required}"
 : "${ARCH:?ARCH is required}"
 : "${RUST_TARGET:?RUST_TARGET is required}"
 : "${EXPECTED_MACHINE:?EXPECTED_MACHINE is required}"
 
-case "$PLATFORM:$ARCH:$RUST_TARGET:$EXPECTED_MACHINE" in
+case "$TARGET_OS:$ARCH:$RUST_TARGET:$EXPECTED_MACHINE" in
   darwin:amd64:x86_64-apple-darwin:x86_64)
     expected_system="Darwin"
     library_extension="dylib"
@@ -68,12 +68,15 @@ target_directory="$(jq -er '.target_directory | select(type == "string" and leng
   exit 1
 }
 library="$target_directory/$RUST_TARGET/release/libcpa_keyword_filter.$library_extension"
-test -f "$library"
+[[ -f "$library" ]] || {
+  echo "Missing built library: $library" >&2
+  exit 1
+}
 
 rm -rf -- "$repo_root/dist" "$repo_root/package"
 mkdir -p "$repo_root/dist" "$repo_root/package/unpacked"
 smoke="$repo_root/package/keyword-filter-smoke"
-if [[ "$PLATFORM" == freebsd ]]; then
+if [[ "$TARGET_OS" == freebsd ]]; then
   cc -std=c11 -Wall -Wextra -Werror -O2 ci/smoke.c -ldl -o "$smoke"
 else
   cc -std=c11 -Wall -Wextra -Werror -O2 ci/smoke.c -o "$smoke"
@@ -82,7 +85,7 @@ fi
 
 package_library="package/keyword-filter.$library_extension"
 install -m 755 "$library" "$package_library"
-archive="dist/keyword-filter_${version}_${PLATFORM}_${ARCH}.zip"
+archive="dist/keyword-filter_${version}_${TARGET_OS}_${ARCH}.zip"
 (
   cd "$repo_root/package"
   zip -q "$repo_root/$archive" "keyword-filter.$library_extension"

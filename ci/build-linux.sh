@@ -14,6 +14,11 @@ version="$(jq -er '.packages | if length == 1 then .[0].version else error("expe
   echo "Cargo version must have three numeric components: $version" >&2
   exit 1
 }
+target_directory="$(jq -er '.target_directory | select(type == "string" and length > 0)' <<<"$metadata")"
+[[ "$target_directory" == /* ]] || {
+  echo "Cargo target directory must be an absolute path" >&2
+  exit 1
+}
 event_name="${EVENT_NAME:-local}"
 ref="${REF:-}"
 ref_name="${REF_NAME:-}"
@@ -31,7 +36,7 @@ fi
 cargo test --locked --target "$RUST_TARGET"
 cargo build --locked --release --target "$RUST_TARGET"
 
-library="target/$RUST_TARGET/release/libcpa_keyword_filter.so"
+library="$target_directory/$RUST_TARGET/release/libcpa_keyword_filter.so"
 test -f "$library"
 rm -rf dist package
 mkdir -p dist package
